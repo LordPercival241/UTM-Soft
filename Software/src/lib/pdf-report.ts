@@ -1,5 +1,6 @@
 import { jsPDF } from "jspdf";
 import type { Sample, TestSetup } from "@/lib/test-domain";
+import { analyzeMechanicalCurve } from "@/lib/mechanical-analysis";
 import { UTM_LOGO_BASE64 } from "@/lib/logo-base64";
 
 /**
@@ -147,25 +148,9 @@ export function generateTestPdf(
     if (s.displacementMm > maxDisplacement) maxDisplacement = s.displacementMm;
   }
 
-  // Estimacion del Modulo de Elasticidad (Young) en zona lineal inicial
-  let elasticModulusMpa = 0;
-  let youngP1Idx = -1;
-  let youngP2Idx = -1;
-  if (samples.length >= 6) {
-    const maxIdx = samples.findIndex((s) => s.stressMpa === maxStress);
-    const subIdx = maxIdx > 5 ? maxIdx : samples.length;
-    youngP1Idx = Math.max(1, Math.floor(subIdx * 0.15));
-    youngP2Idx = Math.max(2, Math.floor(subIdx * 0.45));
-    const p1 = samples[youngP1Idx];
-    const p2 = samples[youngP2Idx];
-    if (p1 && p2 && p2.strain > p1.strain) {
-      const dStrain = p2.strain - p1.strain;
-      const dStress = p2.stressMpa - p1.stressMpa;
-      if (dStrain > 0.0002 && dStress > 0) {
-        elasticModulusMpa = dStress / dStrain;
-      }
-    }
-  }
+  // Caracterizacion mecanica completa para polimeros (Young, Limite Elastico, Limite Plastico)
+  const analysis = analyzeMechanicalCurve(samples);
+  const elasticModulusMpa = analysis.youngModulusMpa ?? 0;
 
   // ======================================================================
   // ENCABEZADO INSTITUCIONAL
@@ -297,48 +282,84 @@ export function generateTestPdf(
 
   y += cardH + 4;
 
-  // --- Recuadro destacado del Modulo de Young ---
-  doc.setFillColor(239, 246, 255);         // Azul claro suave
-  doc.setDrawColor(59, 130, 246);          // Borde azul
-  doc.setLineWidth(0.5);
-  doc.roundedRect(margin, y, contentWidth, 22, 1.5, 1.5, "FD");
-  doc.setLineWidth(0.2);
+  // --- Tarjetas de Caracterizacion Polimerica (Young, Limite Elastico, Limite Plastico) ---
+  const polyCardH = 23;
+  const elasticLimitLabel = analysis.elasticLimit
+    ? analysis.elasticLimit.method === "offset_0.2%"
+      ? "Criterio: Offset 0.2%"
+      : "Limite proporcional"
+    : "No determinado";
 
-  doc.setFontSize(8);
-  doc.setFont("helvetica", "bold");
-  doc.setTextColor(30, 64, 175);
-  doc.text("MODULO DE ELASTICIDAD DE YOUNG (E)", margin + 4, y + 5.5);
+  const polyCards: Array<{
+    title: string;
+    value: string;
+    sub: string;
+    fill: [number, number, number];
+    border: [number, number, number];
+    titleColor: [number, number, number];
+    valColor: [number, number, number];
+  }> = [
+    {
+      title: "MODULO DE YOUNG (E)",
+      value: elasticModulusMpa > 0 ? `${elasticModulusMpa.toFixed(1)} MPa` : "No det.",
+      sub:
+        analysis.rSquared !== null && analysis.fitRange
+          ? `R2=${analysis.rSquared.toFixed(3)} | pts ${analysis.fitRange.startIndex}-${analysis.fitRange.endIndex}`
+          : "Regresion lineal elastica",
+      fill: [239, 246, 255],
+      border: [59, 130, 246],
+      titleColor: [30, 64, 175],
+      valColor: [30, 64, 175],
+    },
+    {
+      title: "LIMITE ELASTICO (Sigma y)",
+      value: analysis.elasticLimit ? `${analysis.elasticLimit.stressMpa.toFixed(3)} MPa` : "No det.",
+      sub: analysis.elasticLimit
+        ? `Def: ${(analysis.elasticLimit.strain * 100).toFixed(2)}% | ${elasticLimitLabel}`
+        : elasticLimitLabel,
+      fill: [236, 253, 245],
+      border: [16, 185, 129],
+      titleColor: [4, 120, 87],
+      valColor: [6, 95, 70],
+    },
+    {
+      title: "LIMITE PLASTICO / UTS (Sigma u)",
+      value: analysis.plasticLimit ? `${analysis.plasticLimit.stressMpa.toFixed(3)} MPa` : "No det.",
+      sub: analysis.plasticLimit
+        ? `Def. ultima: ${(analysis.plasticLimit.strain * 100).toFixed(2)}%`
+        : "Esfuerzo maximo plastico",
+      fill: [255, 251, 235],
+      border: [245, 158, 11],
+      titleColor: [180, 83, 9],
+      valColor: [146, 64, 14],
+    },
+  ];
 
-  doc.setFontSize(7);
-  doc.setFont("helvetica", "normal");
-  doc.setTextColor(71, 85, 105);
-  doc.text("E = Delta Sigma / Delta Epsilon   [MPa]", margin + 4, y + 10.5);
-  doc.text("Calculado en la region lineal elastica de la curva esfuerzo-deformacion.", margin + 4, y + 15);
+  polyCards.forEach((card, i) => {
+    const cx = margin + i * (cardW + cardGap);
+    doc.setFillColor(...card.fill);
+    doc.setDrawColor(...card.border);
+    doc.setLineWidth(0.4);
+    doc.roundedRect(cx, y, cardW, polyCardH, 1.5, 1.5, "FD");
+    doc.setLineWidth(0.2);
 
-  // Valor numerico a la derecha
-  doc.setFontSize(16);
-  doc.setFont("helvetica", "bold");
-  if (elasticModulusMpa > 0) {
-    doc.setTextColor(30, 64, 175);
-    doc.text(`${elasticModulusMpa.toFixed(1)} MPa`, pageWidth - margin - 4, y + 13, { align: "right" });
-  } else {
-    doc.setTextColor(100, 116, 139);
-    doc.text("No determinado", pageWidth - margin - 4, y + 13, { align: "right" });
-  }
+    doc.setFontSize(6.8);
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(...card.titleColor);
+    clippedText(doc, card.title, cx + 3, y + 5.2, cardW - 6);
 
-  // Rango de calculo
-  if (elasticModulusMpa > 0 && youngP1Idx >= 0 && youngP2Idx >= 0) {
-    doc.setFontSize(6.5);
+    doc.setFontSize(11);
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(...card.valColor);
+    clippedText(doc, card.value, cx + 3, y + 13, cardW - 6);
+
+    doc.setFontSize(6.2);
     doc.setFont("helvetica", "normal");
-    doc.setTextColor(100, 116, 139);
-    doc.text(
-      `Rango de regresion: puntos ${youngP1Idx} a ${youngP2Idx} (15% a 45% de la zona pre-fluencia)`,
-      margin + 4,
-      y + 19
-    );
-  }
+    doc.setTextColor(71, 85, 105);
+    clippedText(doc, card.sub, cx + 3, y + 19, cardW - 6);
+  });
 
-  y += 26;
+  y += polyCardH + 4;
 
   // ======================================================================
   // SECCION 3: CURVA ESFUERZO-DEFORMACION
