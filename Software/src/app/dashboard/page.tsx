@@ -33,12 +33,16 @@ import {
   CartesianGrid,
   Line,
   LineChart,
+  ReferenceArea,
+  ReferenceDot,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis
 } from "recharts";
 import { makeTestCsv, downloadCsv } from "@/lib/csv";
+import { analyzeMechanicalCurve } from "@/lib/mechanical-analysis";
 import { captureChartAsPng, generateTestPdf } from "@/lib/pdf-report";
 import { hasSupabaseConfig, supabase } from "@/lib/supabase";
 import { testSetupSchema, type TestSetup, type TestStatus } from "@/lib/test-domain";
@@ -210,6 +214,10 @@ export default function DashboardPage() {
   const maxStress = useMemo(() => serial.samples.reduce((max, s) => (s.stressMpa > max ? s.stressMpa : max), 0), [serial.samples]);
   const maxStrain = useMemo(() => serial.samples.reduce((max, s) => (s.strain > max ? s.strain : max), 0), [serial.samples]);
   const maxDisp = useMemo(() => serial.samples.reduce((max, s) => (s.displacementMm > max ? s.displacementMm : max), 0), [serial.samples]);
+  const analysis = useMemo(() => analyzeMechanicalCurve(serial.samples), [serial.samples]);
+  const [showYoung, setShowYoung] = useState(true);
+  const [showElasticLimit, setShowElasticLimit] = useState(true);
+  const [showPlasticLimit, setShowPlasticLimit] = useState(true);
 
   const csv = useMemo(
     () => (validatedSetup ? makeTestCsv(validatedSetup, serial.samples, serial.droppedSamples) : ""),
@@ -716,7 +724,7 @@ export default function DashboardPage() {
 
               {serial.status !== "ready" && serial.status !== "stopped" && (
                 <p className="text-[10px] font-mono text-amber-500/90 text-center">
-                  * Seleccione y conecte el puerto COM en el panel superior para habilitar el inicio.
+                  Seleccione y conecte el puerto COM en el panel superior.
                 </p>
               )}
 
@@ -747,6 +755,45 @@ export default function DashboardPage() {
                 </h2>
               </div>
               <div className="flex flex-wrap items-center gap-3">
+                {/* Controles de capas analiticas */}
+                <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => setShowYoung((v) => !v)}
+                    className={`px-2 py-0.5 rounded-sm border transition-colors ${
+                      showYoung
+                        ? "bg-cyan-500/15 border-cyan-500/50 text-cyan-400 font-bold"
+                        : "bg-theme-cardInner border-theme-border text-theme-muted"
+                    }`}
+                    title="Mostrar u ocultar recta del Modulo de Young (E)"
+                  >
+                    YOUNG (E)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowElasticLimit((v) => !v)}
+                    className={`px-2 py-0.5 rounded-sm border transition-colors ${
+                      showElasticLimit
+                        ? "bg-emerald-500/15 border-emerald-500/50 text-emerald-400 font-bold"
+                        : "bg-theme-cardInner border-theme-border text-theme-muted"
+                    }`}
+                    title="Mostrar u ocultar Limite Elastico y zona elastica"
+                  >
+                    LIM. ELASTICO
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowPlasticLimit((v) => !v)}
+                    className={`px-2 py-0.5 rounded-sm border transition-colors ${
+                      showPlasticLimit
+                        ? "bg-amber-500/15 border-amber-500/50 text-amber-400 font-bold"
+                        : "bg-theme-cardInner border-theme-border text-theme-muted"
+                    }`}
+                    title="Mostrar u ocultar Limite Plastico (UTS) y zona plastica"
+                  >
+                    LIM. PLASTICO
+                  </button>
+                </div>
                 <div className="flex items-center gap-3 font-mono text-xs">
                   <span className="text-theme-muted">
                     MUESTRAS: <strong className="text-theme-telemetry font-mono-numbers">{serial.samples.length}</strong>
@@ -845,6 +892,103 @@ export default function DashboardPage() {
                       dot={false}
                       isAnimationActive={false}
                     />
+                    {analysis.isReady && showElasticLimit && analysis.elasticLimit && (
+                      <ReferenceArea
+                        x1={0}
+                        x2={analysis.elasticLimit.strain}
+                        fill={theme === "dark" ? "#10B981" : "#059669"}
+                        fillOpacity={theme === "dark" ? 0.08 : 0.09}
+                      />
+                    )}
+                    {analysis.isReady &&
+                      showPlasticLimit &&
+                      analysis.elasticLimit &&
+                      analysis.maxStrain > analysis.elasticLimit.strain && (
+                        <ReferenceArea
+                          x1={analysis.elasticLimit.strain}
+                          x2={analysis.maxStrain}
+                          fill={theme === "dark" ? "#F59E0B" : "#D97706"}
+                          fillOpacity={theme === "dark" ? 0.08 : 0.09}
+                        />
+                      )}
+                    {analysis.isReady && showYoung && analysis.youngLineSegment && (
+                      <ReferenceLine
+                        segment={analysis.youngLineSegment.map((p) => ({ x: p.strain, y: p.stressMpa }))}
+                        stroke={theme === "dark" ? "#38BDF8" : "#0284C7"}
+                        strokeWidth={2}
+                        strokeDasharray="6 3"
+                        ifOverflow="extendDomain"
+                        label={{
+                          value: `E = ${analysis.youngModulusMpa ? analysis.youngModulusMpa.toFixed(0) : "0"} MPa`,
+                          position: "insideTopLeft",
+                          fill: theme === "dark" ? "#38BDF8" : "#0284C7",
+                          fontSize: 10,
+                          fontFamily: "var(--font-mono)",
+                        }}
+                      />
+                    )}
+                    {analysis.isReady &&
+                      showElasticLimit &&
+                      analysis.offsetLineSegment &&
+                      analysis.elasticLimit?.method === "offset_0.2%" && (
+                        <ReferenceLine
+                          segment={analysis.offsetLineSegment.map((p) => ({ x: p.strain, y: p.stressMpa }))}
+                          stroke={theme === "dark" ? "#34D399" : "#059669"}
+                          strokeWidth={1.5}
+                          strokeDasharray="3 3"
+                          ifOverflow="extendDomain"
+                        />
+                      )}
+                    {analysis.isReady && showElasticLimit && analysis.elasticLimit && (
+                      <ReferenceLine
+                        x={analysis.elasticLimit.strain}
+                        stroke={theme === "dark" ? "#10B981" : "#059669"}
+                        strokeDasharray="3 3"
+                        strokeOpacity={0.65}
+                      />
+                    )}
+                    {analysis.isReady && showElasticLimit && analysis.elasticLimit && (
+                      <ReferenceDot
+                        x={analysis.elasticLimit.strain}
+                        y={analysis.elasticLimit.stressMpa}
+                        r={5}
+                        fill={theme === "dark" ? "#10B981" : "#059669"}
+                        stroke={theme === "dark" ? "#12161A" : "#FFFFFF"}
+                        strokeWidth={1.5}
+                        label={{
+                          value: `σy: ${analysis.elasticLimit.stressMpa.toFixed(2)} MPa`,
+                          position: "top",
+                          fill: theme === "dark" ? "#34D399" : "#047857",
+                          fontSize: 10,
+                          fontFamily: "var(--font-mono)",
+                        }}
+                      />
+                    )}
+                    {analysis.isReady && showPlasticLimit && analysis.plasticLimit && (
+                      <ReferenceLine
+                        x={analysis.plasticLimit.strain}
+                        stroke={theme === "dark" ? "#F59E0B" : "#D97706"}
+                        strokeDasharray="3 3"
+                        strokeOpacity={0.65}
+                      />
+                    )}
+                    {analysis.isReady && showPlasticLimit && analysis.plasticLimit && (
+                      <ReferenceDot
+                        x={analysis.plasticLimit.strain}
+                        y={analysis.plasticLimit.stressMpa}
+                        r={5}
+                        fill={theme === "dark" ? "#F59E0B" : "#D97706"}
+                        stroke={theme === "dark" ? "#12161A" : "#FFFFFF"}
+                        strokeWidth={1.5}
+                        label={{
+                          value: `σu: ${analysis.plasticLimit.stressMpa.toFixed(2)} MPa`,
+                          position: "top",
+                          fill: theme === "dark" ? "#FBBF24" : "#B45309",
+                          fontSize: 10,
+                          fontFamily: "var(--font-mono)",
+                        }}
+                      />
+                    )}
                   </LineChart>
                 </ResponsiveContainer>
               ) : (
@@ -916,6 +1060,77 @@ export default function DashboardPage() {
               <div className="text-[11px] font-mono text-theme-muted border-t border-theme-border pt-1.5 flex justify-between">
                 <span>DESPLAZAMIENTO:</span>
                 <span className="text-theme-telemetry font-mono-numbers">{maxDisp.toFixed(3)} mm</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Panel de Caracterización Polimérica: Young, Límite Elástico y Límite Plástico */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {/* Propiedad 1: Módulo de Young */}
+            <div className="bg-theme-card border border-theme-border p-3 rounded-sm flex flex-col justify-between shadow-sm">
+              <div className="flex items-center justify-between text-[11px] font-mono text-theme-muted">
+                <span>MÓDULO DE YOUNG (E)</span>
+                <span className="text-cyan-400 font-bold">
+                  {analysis.rSquared !== null ? `R² ${analysis.rSquared.toFixed(3)}` : "Δσ/Δε"}
+                </span>
+              </div>
+              <div className="my-1.5">
+                <span className="font-mono text-xl lg:text-2xl font-bold tracking-tight text-cyan-400 font-mono-numbers">
+                  {analysis.youngModulusMpa ? analysis.youngModulusMpa.toFixed(1) : "---"}
+                </span>
+                <span className="text-xs font-mono text-theme-muted ml-1.5">MPa</span>
+              </div>
+              <div className="text-[10px] font-mono text-theme-muted border-t border-theme-border pt-1 flex justify-between">
+                <span>RÉGIMEN LINEAL:</span>
+                <span className="text-theme-main font-mono-numbers">
+                  {analysis.fitRange ? `pts ${analysis.fitRange.startIndex}-${analysis.fitRange.endIndex}` : "En espera"}
+                </span>
+              </div>
+            </div>
+
+            {/* Propiedad 2: Límite Elástico */}
+            <div className="bg-theme-card border border-theme-border p-3 rounded-sm flex flex-col justify-between shadow-sm">
+              <div className="flex items-center justify-between text-[11px] font-mono text-theme-muted">
+                <span>LÍMITE ELÁSTICO (σ_y)</span>
+                <span className="text-emerald-400 font-bold">
+                  {analysis.elasticLimit
+                    ? analysis.elasticLimit.method === "offset_0.2%"
+                      ? "OFFSET 0.2%"
+                      : "LÍM. PROP."
+                    : "FLUENCIA"}
+                </span>
+              </div>
+              <div className="my-1.5">
+                <span className="font-mono text-xl lg:text-2xl font-bold tracking-tight text-emerald-400 font-mono-numbers">
+                  {analysis.elasticLimit ? analysis.elasticLimit.stressMpa.toFixed(3) : "---"}
+                </span>
+                <span className="text-xs font-mono text-theme-muted ml-1.5">MPa</span>
+              </div>
+              <div className="text-[10px] font-mono text-theme-muted border-t border-theme-border pt-1 flex justify-between">
+                <span>DEF. ELÁSTICA (ε_y):</span>
+                <span className="text-theme-main font-mono-numbers">
+                  {analysis.elasticLimit ? `${(analysis.elasticLimit.strain * 100).toFixed(2)}%` : "0.00%"}
+                </span>
+              </div>
+            </div>
+
+            {/* Propiedad 3: Límite Plástico / Resistencia Máxima */}
+            <div className="bg-theme-card border border-theme-border p-3 rounded-sm flex flex-col justify-between shadow-sm">
+              <div className="flex items-center justify-between text-[11px] font-mono text-theme-muted">
+                <span>LÍMITE PLÁSTICO (σ_u)</span>
+                <span className="text-amber-400 font-bold">UTS / MAX</span>
+              </div>
+              <div className="my-1.5">
+                <span className="font-mono text-xl lg:text-2xl font-bold tracking-tight text-amber-400 font-mono-numbers">
+                  {analysis.plasticLimit ? analysis.plasticLimit.stressMpa.toFixed(3) : "---"}
+                </span>
+                <span className="text-xs font-mono text-theme-muted ml-1.5">MPa</span>
+              </div>
+              <div className="text-[10px] font-mono text-theme-muted border-t border-theme-border pt-1 flex justify-between">
+                <span>DEF. PLÁSTICA (ε_u):</span>
+                <span className="text-theme-main font-mono-numbers">
+                  {analysis.plasticLimit ? `${(analysis.plasticLimit.strain * 100).toFixed(2)}%` : "0.00%"}
+                </span>
               </div>
             </div>
           </div>
