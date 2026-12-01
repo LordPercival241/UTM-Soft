@@ -14,23 +14,46 @@ export async function captureChartAsPng(containerElement: HTMLElement): Promise<
   try {
     const clonedSvg = svg.cloneNode(true) as SVGElement;
     clonedSvg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    clonedSvg.setAttribute("style", "background-color: #FFFFFF;");
 
     const width = svg.clientWidth || 700;
     const height = svg.clientHeight || 350;
     clonedSvg.setAttribute("width", String(width));
     clonedSvg.setAttribute("height", String(height));
 
-    // Reemplazar colores del tema oscuro por equivalentes para fondo blanco
+    // Asegurar cuadricula clara explicita (independiente de variables CSS externas)
+    clonedSvg
+      .querySelectorAll(".recharts-cartesian-grid-horizontal line, .recharts-cartesian-grid-vertical line")
+      .forEach((gridLine) => {
+        gridLine.setAttribute("stroke", "#E2E8F0");
+        gridLine.setAttribute("stroke-dasharray", "3 3");
+      });
+
+    // Reemplazar colores del tema oscuro por equivalentes formales para impresion sobre blanco
     const darkToLight: Record<string, string> = {
-      "#2B323B": "#D1D5DB", // Grid lines
-      "#2b323b": "#D1D5DB",
+      "#2B323B": "#CBD5E1", // Grid lines
+      "#2b323b": "#CBD5E1",
       "#8C97A5": "#475569", // Axis labels / ticks
       "#8c97a5": "#475569",
       "#0d1016": "#FFFFFF", // Background
+      "#12161A": "#FFFFFF",
+      "#12161a": "#FFFFFF",
       "#1B2026": "#FFFFFF",
       "#1b2026": "#FFFFFF",
-      "#E1E5EA": "#1E293B", // Text
-      "#e1e5ea": "#1E293B",
+      "#E1E5EA": "#0F172A", // Text
+      "#e1e5ea": "#0F172A",
+      "#60A5FA": "#1E3A8A", // Curva principal
+      "#60a5fa": "#1E3A8A",
+      "#CBD5E1": "#334155", // Recta Young
+      "#cbd5e1": "#334155",
+      "#93C5FD": "#0F766E", // Punto Sigma y
+      "#93c5fd": "#0F766E",
+      "#E2E8F0": "#0F766E", // Etiqueta Sigma y
+      "#e2e8f0": "#0F766E",
+      "#F8FAFC": "#9A3412", // Punto/etiqueta Sigma u
+      "#f8fafc": "#9A3412",
+      "#94A3B8": "#64748B", // Areas y guias
+      "#94a3b8": "#64748B",
     };
 
     // Recorrer todos los elementos del SVG clonado y sustituir atributos de color
@@ -153,10 +176,14 @@ export function generateTestPdf(
   const elasticModulusMpa = analysis.youngModulusMpa ?? 0;
 
   // ======================================================================
-  // ENCABEZADO INSTITUCIONAL
+  // ENCABEZADO INSTITUCIONAL (FONDO CLARO FORMAL PARA IMPRESION)
   // ======================================================================
-  doc.setFillColor(8, 18, 29);
+  doc.setFillColor(248, 250, 252);
   doc.rect(0, 0, pageWidth, 28, "F");
+  doc.setDrawColor(30, 58, 138);
+  doc.setLineWidth(0.7);
+  doc.line(0, 28, pageWidth, 28);
+  doc.setLineWidth(0.2);
 
   try {
     doc.addImage(UTM_LOGO_BASE64, "PNG", margin, 4, 20, 20);
@@ -166,18 +193,19 @@ export function generateTestPdf(
 
   const textStartX = margin + 24;
 
-  doc.setTextColor(125, 211, 252);
+  doc.setTextColor(15, 23, 42);
   doc.setFontSize(12);
   doc.setFont("helvetica", "bold");
   doc.text("UTMachine LAB", textStartX, 10);
 
   doc.setFontSize(8.5);
-  doc.setTextColor(200, 220, 235);
+  doc.setTextColor(51, 65, 85);
   doc.setFont("helvetica", "normal");
   doc.text("REPORTE DE ENSAYO DE TRACCION", textStartX, 15.5);
 
   doc.setFontSize(7.5);
-  doc.setTextColor(125, 211, 252);
+  doc.setTextColor(30, 58, 138);
+  doc.setFont("helvetica", "bold");
   doc.text("Normativa: ASTM D638 / ISO 527", textStartX, 21);
 
   const now = new Date();
@@ -189,7 +217,8 @@ export function generateTestPdf(
     minute: "2-digit"
   });
   doc.setFontSize(7.5);
-  doc.setTextColor(200, 220, 235);
+  doc.setFont("helvetica", "normal");
+  doc.setTextColor(71, 85, 105);
   doc.text(`Fecha: ${dateStr}`, pageWidth - margin, 10, { align: "right" });
   doc.text("Maquina Universal de Ensayos Low-Cost", pageWidth - margin, 15.5, { align: "right" });
   doc.text("FC-UNI  Instrumentacion Trazable", pageWidth - margin, 21, { align: "right" });
@@ -282,7 +311,7 @@ export function generateTestPdf(
 
   y += cardH + 4;
 
-  // --- Tarjetas de Caracterizacion Polimerica (Young, Limite Elastico, Limite Plastico) ---
+  // --- Tarjetas de Caracterizacion Polimerica (Estilo Institucional Formal) ---
   const polyCardH = 23;
   const elasticLimitLabel = analysis.elasticLimit
     ? analysis.elasticLimit.method === "offset_0.2%"
@@ -294,10 +323,7 @@ export function generateTestPdf(
     title: string;
     value: string;
     sub: string;
-    fill: [number, number, number];
-    border: [number, number, number];
-    titleColor: [number, number, number];
-    valColor: [number, number, number];
+    accentBar: [number, number, number];
   }> = [
     {
       title: "MODULO DE YOUNG (E)",
@@ -306,10 +332,7 @@ export function generateTestPdf(
         analysis.rSquared !== null && analysis.fitRange
           ? `R2=${analysis.rSquared.toFixed(3)} | pts ${analysis.fitRange.startIndex}-${analysis.fitRange.endIndex}`
           : "Regresion lineal elastica",
-      fill: [239, 246, 255],
-      border: [59, 130, 246],
-      titleColor: [30, 64, 175],
-      valColor: [30, 64, 175],
+      accentBar: [30, 58, 138], // Azul marino institucional
     },
     {
       title: "LIMITE ELASTICO (Sigma y)",
@@ -317,46 +340,43 @@ export function generateTestPdf(
       sub: analysis.elasticLimit
         ? `Def: ${(analysis.elasticLimit.strain * 100).toFixed(2)}% | ${elasticLimitLabel}`
         : elasticLimitLabel,
-      fill: [236, 253, 245],
-      border: [16, 185, 129],
-      titleColor: [4, 120, 87],
-      valColor: [6, 95, 70],
+      accentBar: [15, 118, 110], // Verde pizarra sobrio
     },
     {
-      title: "LIMITE PLASTICO / UTS (Sigma u)",
+      title: "RESISTENCIA MAX. / UTS (Sigma u)",
       value: analysis.plasticLimit ? `${analysis.plasticLimit.stressMpa.toFixed(3)} MPa` : "No det.",
       sub: analysis.plasticLimit
         ? `Def. ultima: ${(analysis.plasticLimit.strain * 100).toFixed(2)}%`
         : "Esfuerzo maximo plastico",
-      fill: [255, 251, 235],
-      border: [245, 158, 11],
-      titleColor: [180, 83, 9],
-      valColor: [146, 64, 14],
+      accentBar: [71, 85, 105], // Pizarra oscuro
     },
   ];
 
   polyCards.forEach((card, i) => {
     const cx = margin + i * (cardW + cardGap);
-    doc.setFillColor(...card.fill);
-    doc.setDrawColor(...card.border);
-    doc.setLineWidth(0.4);
-    doc.roundedRect(cx, y, cardW, polyCardH, 1.5, 1.5, "FD");
-    doc.setLineWidth(0.2);
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.25);
+    doc.roundedRect(cx, y, cardW, polyCardH, 1.2, 1.2, "FD");
+
+    // Barra lateral discreta de jerarquia tecnica
+    doc.setFillColor(...card.accentBar);
+    doc.rect(cx, y + 1.5, 1.2, polyCardH - 3, "F");
 
     doc.setFontSize(6.8);
     doc.setFont("helvetica", "bold");
-    doc.setTextColor(...card.titleColor);
-    clippedText(doc, card.title, cx + 3, y + 5.2, cardW - 6);
+    doc.setTextColor(71, 85, 105);
+    clippedText(doc, card.title, cx + 4, y + 5.5, cardW - 7);
 
-    doc.setFontSize(11);
+    doc.setFontSize(11.5);
     doc.setFont("helvetica", "bold");
-    doc.setTextColor(...card.valColor);
-    clippedText(doc, card.value, cx + 3, y + 13, cardW - 6);
+    doc.setTextColor(15, 23, 42);
+    clippedText(doc, card.value, cx + 4, y + 13.5, cardW - 7);
 
     doc.setFontSize(6.2);
     doc.setFont("helvetica", "normal");
-    doc.setTextColor(71, 85, 105);
-    clippedText(doc, card.sub, cx + 3, y + 19, cardW - 6);
+    doc.setTextColor(100, 116, 139);
+    clippedText(doc, card.sub, cx + 4, y + 19.2, cardW - 7);
   });
 
   y += polyCardH + 4;

@@ -21,6 +21,8 @@ export type MechanicalAnalysisResult = {
   offsetLineSegment: [CurvePoint, CurvePoint] | null;
   elasticLimit: ElasticLimitResult | null;
   plasticLimit: CurvePoint | null;
+  plasticEndStrain: number;
+  fractureStrain: number | null;
   maxStrain: number;
   maxStressMpa: number;
 };
@@ -78,7 +80,8 @@ function linearRegression(points: Sample[]): RegressionResult | null {
 
 /**
  * Analiza una curva esfuerzo-deformacion de polimeros (ASTM D638 / ISO 527)
- * para obtener Modulo de Young (E), Limite Elastico (sigma_y) y Limite Plastico / UTS (sigma_u).
+ * para obtener Modulo de Young (E), Limite Elastico (sigma_y),
+ * Resistencia Maxima / Limite Plastico (sigma_u) y fin de zona plastica.
  */
 export function analyzeMechanicalCurve(samples: Sample[]): MechanicalAnalysisResult {
   const empty: MechanicalAnalysisResult = {
@@ -91,6 +94,8 @@ export function analyzeMechanicalCurve(samples: Sample[]): MechanicalAnalysisRes
     offsetLineSegment: null,
     elasticLimit: null,
     plasticLimit: null,
+    plasticEndStrain: 0,
+    fractureStrain: null,
     maxStrain: 0,
     maxStressMpa: 0,
   };
@@ -113,8 +118,20 @@ export function analyzeMechanicalCurve(samples: Sample[]): MechanicalAnalysisRes
   }
 
   if (maxStressMpa <= 0.05 || maxStrain <= 0.0005) {
-    return { ...empty, maxStrain, maxStressMpa: Math.max(0, maxStressMpa) };
+    return { ...empty, maxStrain, plasticEndStrain: maxStrain, maxStressMpa: Math.max(0, maxStressMpa) };
   }
+
+  // Detectar deformacion de rotura tras el pico (caida por debajo del 15% de sigma_max)
+  // para no extender la zona plastica a la cola de ruido post-fractura.
+  let fractureStrain: number | null = null;
+  const fractureThreshold = maxStressMpa * 0.15;
+  for (let i = maxStressIdx + 1; i < samples.length; i += 1) {
+    if (samples[i].stressMpa <= fractureThreshold) {
+      fractureStrain = samples[i].strain;
+      break;
+    }
+  }
+  const plasticEndStrain = fractureStrain ?? maxStrain;
 
   // Tramo ascendente hasta el esfuerzo maximo (para buscar zona lineal elastica)
   const ascendingEndIdx = Math.max(4, maxStressIdx);
@@ -127,17 +144,19 @@ export function analyzeMechanicalCurve(samples: Sample[]): MechanicalAnalysisRes
     startCandidate = 0;
   }
 
-  const windowSize = Math.max(4, Math.min(12, Math.floor((ascending.length - startCandidate) * 0.35)));
+  // Ventana representativa proporcional al tramo ascendente (ASTM D638)
+  const availableAsc = ascending.length - startCandidate;
+  const windowSize = Math.max(5, Math.min(28, Math.floor(availableAsc * 0.25)));
 
   let bestReg: RegressionResult | null = null;
   let bestStart = startCandidate;
   let bestEnd = Math.min(ascending.length - 1, startCandidate + windowSize - 1);
   let bestScore = -Infinity;
 
-  // Busqueda de ventana deslizante en el 75% inicial del tramo ascendente
+  // Busqueda de ventana deslizante en el 70% inicial del tramo ascendente
   const searchLimit = Math.max(
     startCandidate + windowSize,
-    Math.floor(ascending.length * 0.75)
+    Math.floor(ascending.length * 0.70)
   );
 
   for (let i = startCandidate; i <= Math.min(ascending.length - windowSize, searchLimit - windowSize); i += 1) {
@@ -145,9 +164,9 @@ export function analyzeMechanicalCurve(samples: Sample[]): MechanicalAnalysisRes
     const reg = linearRegression(slice);
     if (!reg) continue;
 
-    // Priorizar alta linealidad (R^2 >= 0.96) y mayor pendiente (region elastica mas rigida)
-    const linearityBonus = reg.rSquared >= 0.96 ? 1.0 : reg.rSquared * 0.5;
-    const score = reg.slope * linearityBonus * (reg.rSquared * reg.rSquared);
+    // Priorizar alta linealidad (R^2 >= 0.98) y evitar sesgo por picos de ruido locales
+    const r2Weight = reg.rSquared >= 0.98 ? 1.0 : Math.pow(reg.rSquared, 4);
+    const score = reg.slope * r2Weight;
 
     if (score > bestScore) {
       bestScore = score;
@@ -157,7 +176,7 @@ export function analyzeMechanicalCurve(samples: Sample[]): MechanicalAnalysisRes
     }
   }
 
-  // Respaldo si las ventanas pequenas no convergieron
+  // Respaldo si las ventanas no convergieron
   if (!bestReg && ascending.length >= 4) {
     const fallbackStart = startCandidate;
     const fallbackEnd = Math.max(fallbackStart + 3, Math.floor(ascending.length * 0.5));
@@ -173,6 +192,8 @@ export function analyzeMechanicalCurve(samples: Sample[]): MechanicalAnalysisRes
     return {
       ...empty,
       maxStrain,
+      plasticEndStrain,
+      fractureStrain,
       maxStressMpa,
       plasticLimit: {
         strain: samples[maxStressIdx].strain,
@@ -186,7 +207,7 @@ export function analyzeMechanicalCurve(samples: Sample[]): MechanicalAnalysisRes
   // Compensacion de origen (toe compensation): interseccion de la recta de Young con sigma = 0
   const toeStrainOffset = -intercept / E;
 
-  // Segmento visual de la recta de Young desde toeStrainOffset (o 0) hasta 1.1 * sigma_max
+  // Segmento visual de la recta de Young desde toeStrainOffset (o 0) hasta 1.05 * sigma_max
   const youngStartStrain = Math.max(0, toeStrainOffset);
   const youngStartStress = Math.max(0, E * youngStartStrain + intercept);
   const youngTargetStress = Math.min(maxStressMpa * 1.05, E * maxStrain + intercept);
@@ -219,7 +240,6 @@ export function analyzeMechanicalCurve(samples: Sample[]): MechanicalAnalysisRes
     const diffPrev = prev.stressMpa - evalOffsetStress(prev.strain);
     const diffCurr = curr.stressMpa - evalOffsetStress(curr.strain);
 
-    // La curva estaba por encima de la recta offset y la cruza hacia abajo
     if (diffPrev >= 0 && diffCurr <= 0 && curr.strain > prev.strain) {
       const denom = diffPrev - diffCurr;
       const t = Math.abs(denom) > 1e-12 ? diffPrev / denom : 0.5;
@@ -254,7 +274,7 @@ export function analyzeMechanicalCurve(samples: Sample[]): MechanicalAnalysisRes
     }
   }
 
-  // 3. Si es puramente lineal hasta el pico (ej. PLA muy rigido sin fluencia apreciable)
+  // 3. Si es puramente lineal hasta el pico
   if (!elasticLimit && maxStressIdx > bestEnd) {
     elasticLimit = {
       strain: samples[maxStressIdx].strain,
@@ -279,6 +299,8 @@ export function analyzeMechanicalCurve(samples: Sample[]): MechanicalAnalysisRes
     offsetLineSegment,
     elasticLimit,
     plasticLimit,
+    plasticEndStrain,
+    fractureStrain,
     maxStrain,
     maxStressMpa,
   };
