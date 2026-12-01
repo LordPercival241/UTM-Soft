@@ -242,13 +242,20 @@ $$\varepsilon = \frac{\Delta L}{L_0} \quad [\text{adimensional}]$$
 
 Donde $\Delta L$ es el desplazamiento medido y $L_0$ es la longitud inicial calibrada (gauge length). En la interfaz y reportes se presenta tambien como porcentaje: $\varepsilon\% = \varepsilon \times 100\%$.
 
-### 6.5. Modulo de Elasticidad de Young
+### 6.5. Modulo de Elasticidad de Young ($E$)
 
-$$E = \frac{\Delta \sigma}{\Delta \varepsilon} \quad [\text{MPa}]$$
+$$E = \frac{\sum_{i}(\varepsilon_i - \bar{\varepsilon})(\sigma_i - \bar{\sigma})}{\sum_{i}(\varepsilon_i - \bar{\varepsilon})^2} \quad [\text{MPa}]$$
 
-Calculado en la region lineal elastica de la curva esfuerzo-deformacion, entre el 15% y el 45% de la zona previa al punto de fluencia. Se consigna de forma destacada en el reporte PDF.
+Calculado mediante regresion lineal por minimos cuadrados en ventana deslizante sobre el tramo lineal ascendente (descartando la zona de precarga $< 5\%\,\sigma_{\max}$) y priorizando alto coeficiente de determinacion ($R^2 \ge 0.98$). Incluye compensacion de origen (*toe compensation*, ASTM D638 Anexo A1) mediante el intercepto $\varepsilon_0 = -b/E$.
 
-### 6.6. Principio de Cero Inyeccion Sintetica
+### 6.6. Limite Elastico ($\sigma_y$) y Resistencia Maxima / Limite Plastico ($\sigma_u$)
+
+* **Limite Elastico ($\sigma_y, \varepsilon_y$):** Determinado por interseccion de la curva experimental con la recta paralela al Modulo de Young desplazada un **offset del 0.2%** ($\Delta\varepsilon = 0.002$):
+  $$\sigma_{\text{offset}}(\varepsilon) = E \cdot (\varepsilon - \varepsilon_0 - 0.002)$$
+  Para polimeros rigidos o fragiles que fracturan antes de cruzar el offset del $0.2\%$, el algoritmo determina el **limite de proporcionalidad** (desviacion $> 5\%$ respecto a la recta lineal elastica).
+* **Resistencia Maxima / Limite Plastico ($\sigma_u, \varepsilon_u$):** Esfuerzo maximo (UTS) alcanzado en regimen plastico. Adicionalmente, la deformacion de rotura ($\varepsilon_f$) se detecta cuando la carga cae por debajo del $15\%$ de $\sigma_{\max}$ tras el pico, delimitando la zona plastica sin incluir la cola post-fractura.
+
+### 6.7. Principio de Cero Inyeccion Sintetica
 
 El arreglo de muestras permanece vacio hasta que el microcontrolador fisico transmite tramas verificadas. No existen generadores de datos aleatorios ni algoritmos de interpolacion sintetica en la base de codigo.
 
@@ -263,8 +270,8 @@ El modulo `pdf-report.ts` genera un documento PDF metrologico directamente en el
 1. **Encabezado institucional** con logo, fecha, referencia normativa (ASTM D638 / ISO 527).
 2. **Informacion de la probeta:** ID, material, operador, longitud inicial, area transversal, perfil de calibracion.
 3. **Propiedades mecanicas calculadas:** Fuerza maxima ($F_{\text{max}}$), esfuerzo maximo ($\sigma_{\text{max}}$), deformacion maxima ($\varepsilon_{\text{max}}$).
-4. **Modulo de Young ($E$):** Recuadro destacado con formula, valor numerico y rango de regresion utilizado.
-5. **Curva esfuerzo-deformacion:** Grafica renderizada con fondo blanco y colores adaptados para impresion.
+4. **Caracterizacion polimerica:** Tarjetas institucionales con Modulo de Young ($E$ y $R^2$), Limite Elastico ($\sigma_y$, $\varepsilon_y$ y criterio empleado) y Resistencia Maxima / UTS ($\sigma_u$, $\varepsilon_u$).
+5. **Curva esfuerzo-deformacion:** Grafica renderizada con fondo blanco, zonas elastica/plastica delimitadas, recta de Young, offset 0.2% y marcadores sin superposicion.
 6. **Tabla de muestreo representativo:** 8 puntos distribuidos uniformemente a lo largo del ensayo.
 7. **Pie de pagina** con referencia institucional y numero de pagina.
 
@@ -281,7 +288,7 @@ La plataforma cuenta con soporte de **tema dual** (modo oscuro y modo calido/cla
 * **Enlace serial:** Selector de baud rate, indicador de checksum CRC, boton de conexion/desconexion de puerto COM, consola de mensajes del microcontrolador y contador de paquetes perdidos.
 * **Calibracion rapida:** Boton de tara de celda de carga (puesta a cero) y mandos de ajuste manual de mordaza (JOG: -10, -1, +1, +10 mm).
 * **Parametros de probeta:** Formulario con ID, material, ancho, espesor, longitud inicial, area calculada automaticamente y perfil de calibracion.
-* **Visualizacion en tiempo real:** Curva esfuerzo vs deformacion (Recharts SVG), KPIs instantaneos (fuerza, esfuerzo, deformacion, desplazamiento) y metricas extremales.
+* **Visualizacion en tiempo real:** Curva esfuerzo vs deformacion (Recharts SVG) con capas analiticas conmutables (`YOUNG (E)`, `LIM. ELASTICO`, `UTS (σ_u)`), KPIs instantaneos (fuerza, esfuerzo, deformacion, desplazamiento) y tarjetas de caracterizacion polimerica.
 * **Exportacion:** Botones de descarga CSV y PDF con indicador de progreso.
 * **Asistente tecnico (YoungBot):** Chat contextualizado con conocimiento metrologico (ASTM D638, ISO 527, Ley de Hooke).
 
@@ -341,7 +348,8 @@ Software/
 |   |   +-- csv.ts                     Generacion y sanitizacion de archivos CSV
 |   |   +-- email-validation.ts        Validacion de correos ficticios/desechables
 |   |   +-- logo-base64.ts             Logo codificado para insercion en PDF
-|   |   +-- pdf-report.ts             Generacion de reporte PDF con grafica y Young
+|   |   +-- mechanical-analysis.ts     Analisis polimerico: Young (R2), offset 0.2% y UTS
+|   |   +-- pdf-report.ts              Generacion de reporte PDF con grafica y propiedades
 |   |   +-- supabase.ts                Cliente singleton de Supabase
 |   |   +-- test-domain.ts             Esquemas Zod, calculos y tipos del dominio
 |   |   +-- theme-context.tsx           Contexto React para gestion de tema visual
