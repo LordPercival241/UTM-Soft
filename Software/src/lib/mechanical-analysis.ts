@@ -207,7 +207,7 @@ export function analyzeMechanicalCurve(samples: Sample[]): MechanicalAnalysisRes
   // Compensacion de origen (toe compensation): interseccion de la recta de Young con sigma = 0
   const toeStrainOffset = -intercept / E;
 
-  // Segmento visual de la recta de Young desde toeStrainOffset (o 0) hasta 1.05 * sigma_max
+  // Segmento visual de la recta de Young dentro del primer cuadrante (strain >= 0, stress >= 0)
   const youngStartStrain = Math.max(0, toeStrainOffset);
   const youngStartStress = Math.max(0, E * youngStartStrain + intercept);
   const youngTargetStress = Math.min(maxStressMpa * 1.05, E * maxStrain + intercept);
@@ -218,13 +218,16 @@ export function analyzeMechanicalCurve(samples: Sample[]): MechanicalAnalysisRes
     { strain: youngEndStrain, stressMpa: youngTargetStress },
   ];
 
-  // Recta Offset 0.2% (epsilon_offset = 0.002): sigma_off(eps) = E * (eps - toeStrainOffset - 0.002)
-  const offsetZeroStrain = Math.max(0, toeStrainOffset) + 0.002;
+  // Recta Offset 0.2% (epsilon_offset = 0.002) exactamente paralela a sigma = E * epsilon + intercept:
+  // sigma_off(eps) = E * (eps - toeStrainOffset - 0.002) = E * (eps - 0.002) + intercept
+  const offsetZeroStrain = toeStrainOffset + 0.002;
+  const offsetStartStrain = Math.max(0, offsetZeroStrain);
+  const offsetStartStress = Math.max(0, E * (offsetStartStrain - offsetZeroStrain));
   const offsetMaxStress = maxStressMpa * 1.02;
   const offsetEndStrain = offsetZeroStrain + offsetMaxStress / E;
 
   const offsetLineSegment: [CurvePoint, CurvePoint] = [
-    { strain: offsetZeroStrain, stressMpa: 0 },
+    { strain: offsetStartStrain, stressMpa: offsetStartStress },
     { strain: offsetEndStrain, stressMpa: offsetMaxStress },
   ];
 
